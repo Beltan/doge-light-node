@@ -154,6 +154,7 @@ class Proxy:
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 120  # seconds a connection may stay silent
+    disable_nagle_algorithm = True  # otherwise every answer waits 40 ms for an acknowledgement of its headers
     proxy: Proxy
 
     def do_POST(self):
