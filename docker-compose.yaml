@@ -14,6 +14,7 @@ services:
       # A second login, for an indexer that keeps the one of its previous node.
       - -rpcauth=${INDEXER_RPC_AUTH:-${RPC_AUTH}}
     mem_limit: ${MEM_LIMIT:-0}
+    cpus: ${CPUS:-0}
     restart: unless-stopped
     # dogecoind writes its cache to disk on shutdown; killing it early means a long replay at the next start.
     stop_grace_period: 10m

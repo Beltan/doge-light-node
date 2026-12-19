@@ -44,6 +44,7 @@ The first sync downloads and validates the whole chain (~185 GB, kept pruned). D
 **Replacing a full node on the same machine** needs no sync. Between `setup.sh` and `docker compose up -d` run
 `scripts/seed-from-full-node.sh <docker volume of that node>`. It takes over that node's data while it keeps running,
 without its transaction index. It needs free disk for the UTXO set and, for a while, the block index (~40 GB together).
+The first start then takes ~20 minutes, in which dogecoind deletes the old block files and answers nothing.
 Only finished block files are shared with the old node, as hard links; both nodes can be removed independently.
 
 ## Switch the indexer over
@@ -69,7 +70,7 @@ In `.env` (see `.env.example`): `PRUNE_MB`, `DBCACHE_MB`, and where the RPC is p
 - **`RPC_BIND`** defaults to `172.17.0.1`, reachable from containers on the same machine only. For an indexer on another
   server use `0.0.0.0` and list that server in `ALLOW_FROM`; the proxy drops everyone else.
 - **`INDEXER_RPC_AUTH`** takes the `rpcauth` value of the node this one replaces, so the indexer keeps its login.
-- **`MEM_LIMIT`**: set one on a shared host.
+- **`MEM_LIMIT`, `CPUS`**: set both on a shared host.
 
 ## Tests
 
@@ -77,7 +78,8 @@ In `.env` (see `.env.example`): `PRUNE_MB`, `DBCACHE_MB`, and where the RPC is p
 on one private chain, fills a block file so that pruning really deletes the old blocks, checks that dogecoind alone can
 no longer find the spent transactions, runs Flare's indexer image against each, and requires the two databases to be
 identical row by row. `SEED=1 test/compat.sh` does the same with a light node seeded from the running full node.
-`test/test_undo.py` checks the undo file reader.
+`test/test_undo.py` checks the undo file reader. `test/compare_nodes.py` compares this node with a full one over real
+mainnet blocks.
 
 ## Updating
 
