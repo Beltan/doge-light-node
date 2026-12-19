@@ -18,6 +18,7 @@ cleanup() {
   docker rm -fv dogelt-flare dogelt-ix-ours dogelt-ix-flare dogelt-db-ours dogelt-db-flare >/dev/null 2>&1 || true
   [ -f "$work/docker-compose.yaml" ] && compose down -v >/dev/null 2>&1 || true
   docker network rm dogelt >/dev/null 2>&1 || true
+  docker volume rm dogelt-flare >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 finish() {
@@ -29,13 +30,18 @@ trap finish EXIT; cleanup
 mkdir -p "$work"; cp -r "$repo"/{docker-compose.yaml,dogecoin.conf,.env.example,scripts,proxy} "$work"
 
 echo "== nodes"
-docker run -d --name dogelt-flare -p $HOST:$FLARE_PORT:22555 -p $HOST:$FLARE_P2P:18444 --entrypoint /opt/dogecoin/bin/dogecoind \
-  "$FLARE_NODE" -regtest -txindex=1 -server -datadir=/tmp -rpcport=22555 -port=18444 -rpcallowip=0.0.0.0/0 \
+docker volume create dogelt-flare >/dev/null
+docker run -d --name dogelt-flare -v dogelt-flare:/opt/dogecoin/.dogecoin/db -p $HOST:$FLARE_PORT:22555 -p $HOST:$FLARE_P2P:18444 --entrypoint /opt/dogecoin/bin/dogecoind \
+  "$FLARE_NODE" -regtest -txindex=1 -server -datadir=/opt/dogecoin/.dogecoin/db -rpcport=22555 -port=18444 -rpcallowip=0.0.0.0/0 \
   -blockmaxsize=1000000 -blockmaxweight=4000000 -rpcuser=test -rpcpassword=test -printtoconsole >/dev/null
 printf '\nconnect=%s:%s\n' $HOST $FLARE_P2P >> "$work/dogecoin.conf"
 { sed -e 's/^PRUNE_MB=.*/PRUNE_MB=1/' -e "s/^RPC_PORT=.*/RPC_PORT=$OURS_PORT/" "$repo/.env.example"; echo REGTEST=1; } > "$work/.env"
+# The indexer logs in as it did at its previous node: user "admin", password "old-password".
+sed -i "s/^INDEXER_RPC_AUTH=.*/INDEXER_RPC_AUTH='admin:00ff\$$(printf old-password | openssl dgst -sha256 -hmac 00ff | awk '{print $NF}')'/" "$work/.env"
 "$work/scripts/setup.sh" >/dev/null
-compose up -d
+export COMPOSE_PROJECT_NAME=doge-light-test
+if [ -n "${SEED:-}" ]; then export SEED_CMD="'$work/scripts/seed-from-full-node.sh' dogelt-flare && docker compose --project-directory '$work' up -d"
+else compose up -d; fi
 password=$(sed -n 's/^RPC_PASSWORD=//p' "$work/.env")
 
 python3 "$here/make_chain.py" "http://test:test@$HOST:$FLARE_PORT" "http://indexer:$password@$HOST:$OURS_PORT" $FIRST | tee "$tmp/chain"
@@ -59,11 +65,11 @@ index() { # name, node port, user, password
   docker run --rm "${env[@]}" "$INDEXER" django-management migrate >/dev/null
   docker run -d --name "dogelt-ix-$1" "${env[@]}" "$INDEXER" django-management block_indexing >/dev/null
 }
-index ours $OURS_PORT indexer "$password" & a=$!; index flare $FLARE_PORT test test & b=$!
+index ours $OURS_PORT admin old-password & a=$!; index flare $FLARE_PORT test test & b=$!
 wait $a && wait $b || { echo "FAIL: an indexer did not start"; exit 1; }
 
 sql() { docker exec "dogelt-db-$1" psql -U db -d db -Atc "$2"; }
-target=$(($(docker exec dogelt-flare /opt/dogecoin/bin/dogecoin-cli -regtest -datadir=/tmp -rpcuser=test -rpcpassword=test -rpcport=22555 getblockcount) - 60))
+target=$(($(docker exec dogelt-flare /opt/dogecoin/bin/dogecoin-cli -regtest -rpcuser=test -rpcpassword=test -rpcport=22555 getblockcount) - 60))
 for n in ours flare; do
   for _ in $(seq 90); do
     [ "$(sql $n 'select latest_indexed_height from utxo_indexer_tipsyncstate' 2>/dev/null)" = "$target" ] && continue 2

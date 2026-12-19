@@ -87,7 +87,7 @@ class UndoFiles:
     def __init__(self, blocks_dir: str):
         self.dir = blocks_dir
         self.lock = threading.Lock()
-        self.files: dict[str, list] = {}  # name -> [offset of the next record, records as (offset, size, tx count)]
+        self.files: dict[str, list] = {}  # name -> [offset of the next record, (offset, size, tx count) of each, magic]
         self.last = ("", 0)
 
     def spent_outputs(self, previous_hash: str, tx_count: int) -> list[list[tuple[int, bytes]]]:
@@ -96,6 +96,11 @@ class UndoFiles:
         with self.lock:
             self._scan()
             data = self._find(salt, tx_count)
+            if data is None:
+                # After a crash dogecoind writes again from an earlier position, over records already seen here.
+                self.files.clear()
+                self._scan()
+                data = self._find(salt, tx_count)
         if data is None:
             raise LookupError(f"no undo data for the block after {previous_hash} (pruned?)")
         return parse(data)
@@ -106,15 +111,19 @@ class UndoFiles:
             del self.files[gone]
         for name in names:
             # Any file can still grow: blocks are connected in another order than they were downloaded.
-            entry = self.files.setdefault(name, [0, []])
+            entry = self.files.setdefault(name, [0, [], b""])
             try:
                 with open(os.path.join(self.dir, name), "rb") as f:
                     size = os.fstat(f.fileno()).st_size
                     while True:
                         f.seek(entry[0])
                         head = f.read(17)
-                        # The space after the last record is preallocated zeros.
-                        if len(head) < 17 or head[:4] == b"\0\0\0\0":
+                        if len(head) < 17:
+                            break
+                        if entry[0] == 0 and head[:4] != b"\0\0\0\0":
+                            entry[2] = head[:4]
+                        # After the last record come preallocated zeros, or leftovers of an earlier run.
+                        if head[:4] != entry[2]:
                             break
                         length = int.from_bytes(head[4:8], "little")
                         if entry[0] + 8 + length + 32 > size:

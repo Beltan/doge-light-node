@@ -1,6 +1,7 @@
 """Builds the test chain on the full node and waits for the light node to follow it (standard library only)."""
 import json
 import os
+import subprocess
 import sys
 import time
 from base64 import b64encode
@@ -82,7 +83,9 @@ def mine(n=1):
 
 
 wait("the full node", lambda: rpc(FULL, "getblockcount") == 0)
-wait("the light node", lambda: rpc(LIGHT, "getblockcount") == 0)
+SEED = os.environ.get("SEED_CMD")  # starts the light node from the full node's data, instead of syncing from zero
+if not SEED:
+    wait("the light node", lambda: rpc(LIGHT, "getblockcount") == 0)
 
 rewards = []
 for start in (0, 100):
@@ -138,6 +141,17 @@ parent = send([coin], [(value - COIN, pay), (1, pay)])
 send([(parent, 0, pay, None)], [(value - 2 * COIN, KINDS["pubkey"][0])])
 mine()
 assert rpc(FULL, "getmempoolinfo")["size"] == 0
+if SEED:
+    # dogecoind writes its index hourly and at shutdown; a restart makes it write the chain built so far.
+    subprocess.run("docker restart -t 60 dogelt-flare >/dev/null", shell=True, check=True)
+    wait("the full node after its restart", lambda: rpc(FULL, "getblockcount") > FIRST)
+    output = subprocess.run(SEED, shell=True, check=True, stdout=subprocess.PIPE, text=True).stdout
+    kept = int(output.split("done: ")[1].split()[0])
+    if kept <= FIRST:
+        sys.exit(f"FAIL: only {kept} index entries were taken over")
+    print(f"  seeding took over {kept} index entries")
+    wait("the seeded light node", lambda: rpc(LIGHT, "getblockcount") >= FIRST)
+    print(f"  seeded light node started at block {rpc(LIGHT, 'getblockcount')} of {rpc(FULL, 'getblockcount')}")
 mine(65)
 
 tip = rpc(FULL, "getbestblockhash")

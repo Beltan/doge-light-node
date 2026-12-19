@@ -40,7 +40,11 @@ scripts/check.sh        # says READY when the indexer can use the node
 ```
 
 The first sync downloads and validates the whole chain (~185 GB, kept pruned). Dogecoin has no snapshots like Bitcoin's.
-A data directory from Flare's image can't be reused, because it was built with a transaction index.
+
+**Replacing a full node on the same machine** needs no sync. Between `setup.sh` and `docker compose up -d` run
+`scripts/seed-from-full-node.sh <docker volume of that node>`. It takes over that node's data while it keeps running,
+without its transaction index. It needs free disk for the UTXO set and, for a while, the block index (~40 GB together).
+Only finished block files are shared with the old node, as hard links; both nodes can be removed independently.
 
 ## Switch the indexer over
 
@@ -72,7 +76,8 @@ In `.env` (see `.env.example`): `PRUNE_MB`, `DBCACHE_MB`, and where the RPC is p
 `test/compat.sh` (docker, a few minutes, no mainnet data) syncs this node and Flare's full node with a transaction index
 on one private chain, fills a block file so that pruning really deletes the old blocks, checks that dogecoind alone can
 no longer find the spent transactions, runs Flare's indexer image against each, and requires the two databases to be
-identical row by row.
+identical row by row. `SEED=1 test/compat.sh` does the same with a light node seeded from the running full node.
+`test/test_undo.py` checks the undo file reader.
 
 ## Updating
 
