@@ -1,0 +1,59 @@
+name: doge-light-node
+
+services:
+  node:
+    # Flare's image, unmodified. Its entrypoint has -txindex=1, which dogecoind refuses to combine with -prune.
+    image: ghcr.io/flare-foundation/connected-chains-docker/dogecoind:v1.14.9@sha256:7314b6a42e626dbe125add01bf8aaff73935fb0373e60e0341013362f1dcd970
+    entrypoint: ["/opt/dogecoin/bin/dogecoind", "-conf=/opt/dogecoin/.dogecoin/dogecoin.conf", "-datadir=/opt/dogecoin/.dogecoin/db", "-printtoconsole"]
+    command:
+      - -regtest=${REGTEST:-0}
+      - -prune=${PRUNE_MB:-5000}
+      - -dbcache=${DBCACHE_MB:-1000}
+      - -rpcport=22555
+      - -rpcauth=${RPC_AUTH:?run scripts/setup.sh first}
+      # A second login, for an indexer that keeps the one of its previous node.
+      - -rpcauth=${INDEXER_RPC_AUTH:-${RPC_AUTH}}
+    mem_limit: ${MEM_LIMIT:-0}
+    restart: unless-stopped
+    # dogecoind writes its cache to disk on shutdown; killing it early means a long replay at the next start.
+    stop_grace_period: 10m
+    cpu_shares: 256
+    volumes:
+      - data:/opt/dogecoin/.dogecoin/db
+      - ./dogecoin.conf:/opt/dogecoin/.dogecoin/dogecoin.conf:ro
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  # What the indexer talks to. See proxy/server.py.
+  rpc:
+    image: python:3.14-alpine@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193
+    command: ["python", "-B", "/proxy/server.py"]
+    # dogecoind's files are readable by its own user only.
+    user: "65532:65532"
+    read_only: true
+    mem_limit: 1g
+    environment:
+      BLOCKS_DIR: /node/${REGTEST:+regtest/}blocks
+      ALLOW_FROM: ${ALLOW_FROM:-}
+      RPC_USER: ${RPC_USER}
+      RPC_PASSWORD: ${RPC_PASSWORD}
+    restart: unless-stopped
+    depends_on: [node]
+    ports:
+      - "${RPC_BIND:-172.17.0.1}:${RPC_PORT:-22555}:22555"
+    volumes:
+      - data:/node:ro
+      - ./proxy:/proxy:ro
+    healthcheck:
+      test: ["CMD", "python", "-B", "/proxy/server.py", "health"]
+      interval: 60s
+      timeout: 30s
+      retries: 5
+      start_period: 10m
+    logging: *logging
+
+volumes:
+  data:
